@@ -38,10 +38,17 @@ uv run src/evaluate.py --bench math gpqa --model hosted_vllm/Qwen/Qwen2.5-3B-Ins
 | `gpqa` (Diamond) | 198 | 3 | accuracy |
 | `mmlu_pro` (5-shot) | 12,032 | 3 | accuracy |
 | `kk` (Knights and Knaves, 2–8 people) | 700 | 3 | accuracy (every identity right; `by_people` in the summary) |
+| `arc_challenge` | 1,172 | 3 | accuracy |
+| `mbpp` (full) | 500 | 3 | pass@1 (accuracy: the three test asserts pass) |
 
-`--bench` defaults to all but `mmlu_pro`, which runs only when named (`--bench mmlu_pro`). `--model-args` is passed to `litellm.completion` and overrides the bench defaults
+`--bench` defaults to all but `ifbench`, `gpqa` and `mmlu_pro`, which run only when named (`--bench ifbench gpqa mmlu_pro`). `--model-args` is passed to `litellm.completion` and overrides the bench defaults
 (e.g. `max_tokens`). No seed is sent, so runs differ by sampling alone. Every request of every selected bench and run
 goes through one pool of `--concurrency` threads, so runs overlap: the next run's requests start while the previous run's last ones finish.
+
+`mbpp` runs the model's code on this machine: the last ```` ```python ```` block, with the test setup code and the three
+asserts, in a fresh `python -I` process (temp working dir, 10 s limit, destructive `os`/`shutil`/`subprocess` functions
+disabled). That guard stops accidents, not malicious code, so evaluate untrusted models somewhere disposable. The
+reference solutions of 3 test problems (ids 180, 367, 493) fail their own tests; they are kept, as in the original set.
 
 ```
 runs/<model>/report.json                 mean of each bench's metric over its runs
@@ -202,6 +209,8 @@ sft_gold.jsonl       gold solutions for the same items
 
 IFEval (google-research@f8d6d14), IFBench (allenai/IFBench@cd189a9), MATH (aakaran/finetuning-with-sampling@b3af646),
 MMLU-Pro (TIGER-Lab/MMLU-Pro@b189ec7), GPQA Diamond (Idavidrein/gpqa),
+ARC-Challenge (allenai/ai2_arc@210d026; numeric option labels mapped to letters), MBPP full (google-research-datasets/mbpp@4bb6404;
+`solution` is the reference code in a ```` ```python ```` block),
 Knights and Knaves (K-and-K/knights-and-knaves@2f68547; `solution` in `kk_train.jsonl` is the dataset's step-by-step reasoning plus the CONCLUSION block).
 `kk_train_haiku.jsonl` is the same with Claude Haiku 5.5's solution instead (`evaluate.py --train`, `reasoning_effort: medium`), kept
 for the 6,018 puzzles it solved correctly with a single conclusion. `self_rewrite.py --bench kk` uses it as the reference, so

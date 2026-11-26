@@ -30,11 +30,12 @@ import litellm
 from scheduler import answer, append, drive, read_jsonl, reopen
 
 litellm.suppress_debug_info = True
-BENCHES = ["ifeval", "ifbench", "math", "gpqa", "mmlu_pro", "kk"]
-DEFAULT_BENCHES = [b for b in BENCHES if b != "mmlu_pro"]  # mmlu_pro runs only when named in --bench
+BENCHES = ["ifeval", "ifbench", "math", "gpqa", "mmlu_pro", "kk", "arc_challenge", "mbpp"]
+OPT_IN = ["ifbench", "gpqa", "mmlu_pro"]  # run only when named in --bench
+DEFAULT_BENCHES = [b for b in BENCHES if b not in OPT_IN]
 
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-ap.add_argument("--bench", nargs="+", choices=BENCHES, default=DEFAULT_BENCHES, help="default: all but mmlu_pro")
+ap.add_argument("--bench", nargs="+", choices=BENCHES, default=DEFAULT_BENCHES, help="default: all but ifbench, gpqa and mmlu_pro")
 ap.add_argument("--model", required=True, help="LiteLLM model string, e.g. hosted_vllm/<served-name>")
 ap.add_argument("--model-args", type=json.loads, default={}, help="JSON passed to litellm.completion; overrides bench defaults")
 ap.add_argument("--runs", type=int, help="default: each bench's RUNS; with --train, the maximum tries per item")
