@@ -12,6 +12,7 @@ src/teacher_feedback.py
 src/kk_guides.py
 src/guided_generation.py
 src/prepare_gpqa.py
+src/prepare_musique.py
 ```
 
 ## Setup
@@ -19,6 +20,7 @@ src/prepare_gpqa.py
 ```bash
 uv sync
 HF_TOKEN=... uv run src/prepare_gpqa.py   # GPQA is gated: accept its terms on the Hub first
+uv run src/prepare_musique.py             # MuSiQue train is ~200 MB, so it is built rather than shipped
 ```
 
 For a vLLM server, either pass `api_base` in `--model-args` or `export HOSTED_VLLM_API_BASE=http://localhost:8000/v1`.
@@ -40,6 +42,7 @@ uv run src/evaluate.py --bench math gpqa --model hosted_vllm/Qwen/Qwen2.5-3B-Ins
 | `kk` (Knights and Knaves, 2–8 people) | 700 | 3 | accuracy (every identity right; `by_people` in the summary) |
 | `arc_challenge` | 1,172 | 3 | accuracy |
 | `mbpp` (full) | 500 | 3 | pass@1 (accuracy: the three test asserts pass) |
+| `musique` (MuSiQue-Ans dev, 2–4 hops) | 2,417 | 3 | answer F1 (`em` and `by_hops` in the summary) |
 
 `--bench` defaults to all but `ifbench`, `gpqa` and `mmlu_pro`, which run only when named (`--bench ifbench gpqa mmlu_pro`). `--model-args` is passed to `litellm.completion` and overrides the bench defaults
 (e.g. `max_tokens`). No seed is sent, so runs differ by sampling alone. Every request of every selected bench and run
@@ -49,6 +52,10 @@ goes through one pool of `--concurrency` threads, so runs overlap: the next run'
 asserts, in a fresh `python -I` process (temp working dir, 10 s limit, destructive `os`/`shutil`/`subprocess` functions
 disabled). That guard stops accidents, not malicious code, so evaluate untrusted models somewhere disposable. The
 reference solutions of 3 test problems (ids 180, 367, 493) fail their own tests; they are kept, as in the original set.
+
+`musique` puts the question's 17–20 paragraphs (2–4 supporting, the rest distractors) in the prompt and asks for a
+final `Answer:` line. F1 and exact match are SQuAD-normalized and taken over the answer and its aliases, as in the
+official evaluation. `correct` is exact match, so `--train` keeps only responses with an exact answer.
 
 ```
 runs/<model>/report.json                 mean of each bench's metric over its runs
@@ -211,6 +218,8 @@ IFEval (google-research@f8d6d14), IFBench (allenai/IFBench@cd189a9), MATH (aakar
 MMLU-Pro (TIGER-Lab/MMLU-Pro@b189ec7), GPQA Diamond (Idavidrein/gpqa),
 ARC-Challenge (allenai/ai2_arc@210d026; numeric option labels mapped to letters), MBPP full (google-research-datasets/mbpp@4bb6404;
 `solution` is the reference code in a ```` ```python ```` block),
+MuSiQue-Ans v1.0 (dgslibisey/MuSiQue@c8f4f8c, a mirror of the release files; the dev set is the test split, and `solution` is
+built from the gold decomposition: one line per hop with its answer and supporting paragraph, then `Answer:`),
 Knights and Knaves (K-and-K/knights-and-knaves@2f68547; `solution` in `kk_train.jsonl` is the dataset's step-by-step reasoning plus the CONCLUSION block).
 `kk_train_haiku.jsonl` is the same with Claude Haiku 5.5's solution instead (`evaluate.py --train`, `reasoning_effort: medium`), kept
 for the 6,018 puzzles it solved correctly with a single conclusion. `self_rewrite.py --bench kk` uses it as the reference, so

@@ -30,7 +30,7 @@ import litellm
 from scheduler import answer, append, drive, read_jsonl, reopen
 
 litellm.suppress_debug_info = True
-BENCHES = ["ifeval", "ifbench", "math", "gpqa", "mmlu_pro", "kk", "arc_challenge", "mbpp"]
+BENCHES = ["ifeval", "ifbench", "math", "gpqa", "mmlu_pro", "kk", "arc_challenge", "mbpp", "musique"]
 OPT_IN = ["ifbench", "gpqa", "mmlu_pro"]  # run only when named in --bench
 DEFAULT_BENCHES = [b for b in BENCHES if b not in OPT_IN]
 
@@ -69,7 +69,8 @@ benches, jobs = {}, []
 for name in args.bench:
     data = Path(__file__).resolve().parents[1] / f"data/{name}_{split}.jsonl"
     if not data.exists():
-        print(f"{data} missing, skipping {name}" + (" (build it with src/prepare_gpqa.py)" if name == "gpqa" else ""))
+        prepare = Path(__file__).parent / f"prepare_{name}.py"
+        print(f"{data} missing, skipping {name}" + (f" (build it with src/{prepare.name})" if prepare.exists() else ""))
         continue
     bench_dir = model_dir / name
     bench_dir.mkdir(parents=True, exist_ok=True)
