@@ -2,6 +2,11 @@
 sent, so runs differ by sampling alone. Every request of every selected bench and run goes through one pool of
 --concurrency threads, so runs overlap instead of waiting for each other. Finished runs are skipped, interrupted ones
 resume from their .jsonl, and runs/<model>/report.json plus a table of every model in runs/ are refreshed at the end.
+A request that times out is recorded as unanswered (finish reason "timeout") and not sent again: a second sample would
+quietly replace an answer that ran too long. Connection and server errors are retried.
+
+--rescore sends nothing: it scores the saved responses of a model's folder again with the current rules and rewrites its
+summaries (--root for a results folder other than runs/, --name for the model's folder).
 
 --train runs the same harness (prompt, request defaults, scoring) on data/<bench>_train.jsonl instead, writing to
 outputs/train/<model>/ (benches without a train split are skipped). There --runs is the maximum number of tries per item:
@@ -14,6 +19,7 @@ tries. --all-runs sends every run to every item instead (prepare_student_style.p
     uv run src/evaluate.py --model hosted_vllm/Qwen/Qwen2.5-3B-Instruct --model-args '{"api_base": "http://localhost:8000/v1"}'
     uv run src/evaluate.py --bench math gpqa --model ...
     uv run src/evaluate.py --train --bench kk math --sample 1000 --runs 4 --model <strong model>
+    uv run src/evaluate.py --rescore --root <results folder> --name <model folder>
 """
 
 import argparse
@@ -21,6 +27,7 @@ import importlib
 import json
 import random
 import statistics
+import time
 from collections import Counter
 from pathlib import Path
 
@@ -35,8 +42,9 @@ OPT_IN = ["ifbench", "gpqa", "mmlu_pro"]  # run only when named in --bench
 DEFAULT_BENCHES = [b for b in BENCHES if b not in OPT_IN]
 
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-ap.add_argument("--bench", nargs="+", choices=BENCHES, default=DEFAULT_BENCHES, help="default: all but ifbench, gpqa and mmlu_pro")
-ap.add_argument("--model", required=True, help="LiteLLM model string, e.g. hosted_vllm/<served-name>")
+ap.add_argument("--bench", nargs="+", choices=BENCHES, help="default: all but ifbench, gpqa and mmlu_pro; with --rescore, "
+                                                           "every bench the model's folder has")
+ap.add_argument("--model", help="LiteLLM model string, e.g. hosted_vllm/<served-name>")
 ap.add_argument("--model-args", type=json.loads, default={}, help="JSON passed to litellm.completion; overrides bench defaults")
 ap.add_argument("--runs", type=int, help="default: each bench's RUNS; with --train, the maximum tries per item")
 ap.add_argument("--limit", type=int, help="first N items only; written to <root>/<model>_limit<N>/")
@@ -47,13 +55,19 @@ ap.add_argument("--all-runs", action="store_true", help="with --train, send ever
 ap.add_argument("--concurrency", type=int, default=32)
 ap.add_argument("--name", help="folder under the output root; default: last part of --model")
 ap.add_argument("--force", action="store_true", help="redo the selected benches from scratch")
+ap.add_argument("--rescore", action="store_true", help="score the saved test responses again; sends no requests")
+ap.add_argument("--root", type=Path, help="results folder; default: runs/, or outputs/train/ with --train")
 args = ap.parse_args()
+if args.rescore and (args.train or args.force or not (args.name or args.model)):
+    ap.error("--rescore is for saved test runs: give --name or --model, without --train or --force")
+if not args.rescore and not args.model:
+    ap.error("--model is required")
 # LiteLLM's HTTP client keeps httpx's default pool of 100 connections, so more threads than that just queue
 pool_limits = httpx.Limits(max_connections=args.concurrency, max_keepalive_connections=args.concurrency)
 litellm.sync_transport = httpx.HTTPTransport(limits=pool_limits)
 
 split = "train" if args.train else "test"
-root = Path("outputs/train") if args.train else Path("runs")
+root = args.root or (Path("outputs/train") if args.train else Path("runs"))
 model_dir = root / ((args.name or args.model.split("/")[-1]) + (f"_sample{args.sample}" if args.sample else "")
                     + (f"_limit{args.limit}" if args.limit else ""))
 
@@ -66,7 +80,7 @@ def accepted(row):
 # Per bench: its module, items, number of runs (tries), request args, and per run k the records written so far (by id)
 # and the open r<k>.jsonl. A test run whose summary exists is finished and left out.
 benches, jobs = {}, []
-for name in args.bench:
+for name in args.bench or ([b for b in BENCHES if (model_dir / b).is_dir()] if args.rescore else DEFAULT_BENCHES):
     data = Path(__file__).resolve().parents[1] / f"data/{name}_{split}.jsonl"
     if not data.exists():
         print(f"{data} missing, skipping {name}" + (" (build it with src/prepare_gpqa.py)" if name == "gpqa" else ""))
@@ -86,13 +100,20 @@ for name in args.bench:
             (bench_dir / f"r{k}.summary.json").unlink(missing_ok=True)
         (bench_dir / "summary.json").unlink(missing_ok=True)
     b = benches[name] = {"bench": bench, "items": items, "n_runs": n_runs, "dir": bench_dir, "records": {}, "files": {},
-                         "model_args": {"num_retries": 3, **bench.REQUEST, **args.model_args}}
+                         "model_args": {"timeout": 600, **bench.REQUEST, **args.model_args}}
+    by_id = {item["id"]: item for item in items}
     for k in range(n_runs):
         out = bench_dir / f"r{k}.jsonl"
-        if not args.train and out.with_suffix(".summary.json").exists():
+        if args.rescore:
+            rows = [{**row, **bench.score(by_id[row["id"]], row["response"])} for row in read_jsonl(out)]
+            if len(rows) != len(items):
+                print(f"{out}: {len(rows)} of {len(items)} responses, skipping")
+                continue
+        elif not args.train and out.with_suffix(".summary.json").exists():
             print(f"{out.with_suffix('.summary.json')} exists, skipping")
             continue
-        rows = read_jsonl(out)  # resume: keep what an interrupted run already scored
+        else:
+            rows = read_jsonl(out)  # resume: keep what an interrupted run already scored
         b["records"][k] = {row["id"]: row for row in rows}
         b["files"][k] = reopen(out, rows)
 
@@ -108,7 +129,7 @@ for name, b in benches.items():
             if not any(accepted(b["records"][k][item["id"]]) for k in b["records"] if item["id"] in b["records"][k]):
                 if (k := next_try(b, item)) is not None:
                     jobs.append((name, k, item))
-    else:
+    elif not args.rescore:
         jobs += [(name, k, item) for k in b["records"] for item in b["items"] if item["id"] not in b["records"][k]]
 
 
@@ -122,8 +143,16 @@ correct = [0, 0]
 def call(job):
     name, k, item = job
     b = benches[name]
-    return litellm.completion(model=args.model, messages=[{"role": "user", "content": b["bench"].prompt(item)}],
-                              **b["model_args"])
+    for attempt in range(4):
+        try:
+            return litellm.completion(model=args.model, messages=[{"role": "user", "content": b["bench"].prompt(item)}],
+                                      **b["model_args"])
+        except litellm.Timeout:
+            return None
+        except (litellm.APIConnectionError, litellm.InternalServerError, litellm.ServiceUnavailableError, litellm.RateLimitError):
+            if attempt == 3:
+                raise
+            time.sleep(2 ** attempt)
 
 
 def handle(job, response):
@@ -155,12 +184,15 @@ for name, b in benches.items():
     if not args.train:
         for k, records in b["records"].items():
             done = [records[item["id"]] for item in items]
+            path = bench_dir / f"r{k}.summary.json"
+            sent = json.loads(path.read_text()) if args.rescore and path.exists() else {}  # a rescore keeps how it was run
             summary = {"metric": bench.METRIC, **bench.summarize(done), "n": len(done),
                        "truncated": sum(r["finish_reason"] == "length" for r in done),
+                       "timed_out": sum(r["finish_reason"] == "timeout" for r in done),
                        "empty": sum(not r["response"] for r in done),
-                       "model": args.model, "model_args": b["model_args"], "split": split,
-                       "sample": args.sample, "limit": args.limit}
-            (bench_dir / f"r{k}.summary.json").write_text(json.dumps(summary, indent=2))
+                       "model": sent.get("model", args.model), "model_args": sent.get("model_args", b["model_args"]),
+                       "split": split, "sample": args.sample, "limit": args.limit}
+            path.write_text(json.dumps(summary, indent=2))
             print(f"{name} r{k}: {bench.METRIC} {100 * summary[bench.METRIC]:.2f} "
                   f"(truncated {summary['truncated']}, empty {summary['empty']})")
         continue

@@ -9,7 +9,9 @@ import re
 
 from . import accuracy
 
-REQUEST = {"max_tokens": 16384}  # small models reason at length, even on 2-person puzzles
+# 2 of 25,200 saved responses were correct and longer than 4,096 tokens: a higher limit mostly lets repetition loops run
+# on, and at 16,384 they outlast the request timeout
+REQUEST = {"max_tokens": 4096}
 RUNS = 3
 METRIC = "accuracy"
 # self_rewrite.py reads this instead of kk_train: the 6,018 train puzzles Claude Haiku 5.5 solved correctly, with its

@@ -1,8 +1,6 @@
 """GPQA Diamond (198 questions): zero-shot CoT as in OpenAI simple-evals; option order is fixed in the data file."""
 
-import re
-
-from . import accuracy
+from . import accuracy, choice
 
 REQUEST = {"max_tokens": 2048}
 RUNS = 3
@@ -23,7 +21,5 @@ def prompt(item):
 
 
 def score(item, response):
-    text = response.replace("**", "")
-    hits = re.findall(r"(?i)answer\s*:\s*\$?\(?([A-D])\)?", text) or re.findall(r"\\boxed\{\(?([A-D])\)?\}", text)
-    pred = hits[-1].upper() if hits else None
+    pred = choice(response, "A-D")
     return {"pred": pred, "correct": pred == item["answer"]}

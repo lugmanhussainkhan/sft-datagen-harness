@@ -1,9 +1,11 @@
 """MBPP (500 test problems, full version): zero-shot, the task and its three test asserts in the prompt (as in the MBPP
 paper), code in a ```python block. Correct means the last code block, run with the test setup code and the three
 asserts in a fresh `python -I` process (temp working dir, 10 s limit, file/process functions disabled), exits cleanly.
-No code block means no answer. The generated code runs on this machine: run it somewhere you don't mind that.
+A response with no code block counts as the code when all of it is Python (some models answer with bare code); anything
+else is no answer. The generated code runs on this machine: run it somewhere you don't mind that.
 """
 
+import ast
 import re
 import subprocess
 import sys
@@ -40,9 +42,16 @@ def prompt(item):
 
 
 def extract(response):
-    """The last fenced code block (```python or bare ```), or None."""
+    """The last fenced code block (```python or bare ```); with no fence, the whole response if it is Python that
+    defines something; otherwise None."""
     blocks = re.findall(r"```(?:[Pp]ython3?|py)?[ \t]*\n(.*?)```", response, re.DOTALL)
-    return blocks[-1] if blocks else None
+    if blocks:
+        return blocks[-1]
+    try:
+        body = ast.parse(response).body
+    except (SyntaxError, ValueError, RecursionError):
+        return None
+    return response if any(not isinstance(node, ast.Expr) for node in body) else None
 
 
 def score(item, response):
