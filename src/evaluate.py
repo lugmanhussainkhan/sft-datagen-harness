@@ -50,6 +50,7 @@ ap.add_argument("--runs", type=int, help="default: each bench's RUNS; with --tra
 ap.add_argument("--limit", type=int, help="first N items only; written to <root>/<model>_limit<N>/")
 ap.add_argument("--sample", type=int, help="random subset of N items (seed 0, same items as self_rewrite.py --sample N); "
                                            "written to <root>/<model>_sample<N>/")
+ap.add_argument("--ids", type=Path, help="file with one item id per line: only those items; written to <root>/<model>_<file name>/")
 ap.add_argument("--train", action="store_true", help="run on data/<bench>_train.jsonl, write to outputs/train/, build sft.jsonl")
 ap.add_argument("--all-runs", action="store_true", help="with --train, send every run to every item, solved or not")
 ap.add_argument("--concurrency", type=int, default=32)
@@ -69,7 +70,7 @@ litellm.sync_transport = httpx.HTTPTransport(limits=pool_limits)
 split = "train" if args.train else "test"
 root = args.root or (Path("outputs/train") if args.train else Path("runs"))
 model_dir = root / ((args.name or args.model.split("/")[-1]) + (f"_sample{args.sample}" if args.sample else "")
-                    + (f"_limit{args.limit}" if args.limit else ""))
+                    + (f"_limit{args.limit}" if args.limit else "") + (f"_{args.ids.stem}" if args.ids else ""))
 
 
 def accepted(row):
@@ -91,6 +92,9 @@ for name in args.bench or ([b for b in BENCHES if (model_dir / b).is_dir()] if a
     bench = importlib.import_module(f"benchmarks.{name}")
     with open(data) as f:
         items = [json.loads(line) for line in f]
+    if args.ids:
+        keep = set(args.ids.read_text().split())
+        items = [item for item in items if item["id"] in keep]
     if args.sample:
         items = [items[i] for i in sorted(random.Random(0).sample(range(len(items)), args.sample))]
     items = items[: args.limit]
