@@ -1,9 +1,7 @@
 """ARC-Challenge (1,172 questions): zero-shot CoT in the GPQA format. Numeric option labels (1-4) are mapped to letters
 in the data file; 4 questions have 3 options and 3 have 5."""
 
-import re
-
-from . import accuracy
+from . import accuracy, choice
 
 REQUEST = {"max_tokens": 2048}
 RUNS = 3
@@ -23,7 +21,5 @@ def prompt(item):
 
 
 def score(item, response):
-    text = response.replace("**", "")
-    hits = re.findall(r"(?i)answer\s*:\s*\$?\(?([A-E])(?![a-z])", text) or re.findall(r"\\boxed\{\(?([A-E])\)?\}", text)
-    pred = hits[-1].upper() if hits else None
+    pred = choice(response, "A-E")
     return {"pred": pred, "correct": pred == item["answer"]}

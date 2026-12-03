@@ -79,7 +79,10 @@ def append(f, row):
 
 
 def answer(response):
-    """(text, finish_reason, reasoning) of a completion; only the part after </think> is the answer."""
+    """(text, finish_reason, reasoning) of a completion; only the part after </think> is the answer. None stands for a
+    request that timed out."""
+    if response is None:
+        return "", "timeout", None
     message = response.choices[0].message
     text = message.content or ""
     text = "" if text.lstrip().startswith("<think>") and "</think>" not in text else text  # cut off while thinking

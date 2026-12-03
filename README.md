@@ -48,7 +48,18 @@ uv run src/evaluate.py --bench math gpqa --model hosted_vllm/Qwen/Qwen2.5-3B-Ins
 (e.g. `max_tokens`). No seed is sent, so runs differ by sampling alone. Every request of every selected bench and run
 goes through one pool of `--concurrency` threads, so runs overlap: the next run's requests start while the previous run's last ones finish.
 
-`mbpp` runs the model's code on this machine: the last ```` ```python ```` block, with the test setup code and the three
+A request that passes the 600 s timeout is recorded as unanswered (`finish_reason: "timeout"`, `timed_out` in the summary)
+and not sent again, because a second sample would quietly replace an answer that ran too long. Connection and server
+errors are retried. `kk` is limited to 4,096 tokens: 2 of 25,200 saved responses were correct and longer, and a higher limit
+mostly lets repetition loops run until the timeout.
+
+Answers are read leniently where the form does not change the content. `arc_challenge` and `gpqa` take the last
+`Answer: X` or `\boxed{X}`, and otherwise the last "the answer is X". `math` needs `\boxed{}`. The summaries of the
+answer-matching benches give `no_answer` and `accuracy_answered` (accuracy over the responses an answer was read from)
+next to `accuracy`, so a wrong answer can be told from one in the wrong form.
+
+`mbpp` runs the model's code on this machine: the last ```` ```python ```` block (or, with no block, the whole response
+when all of it is Python), with the test setup code and the three
 asserts, in a fresh `python -I` process (temp working dir, 10 s limit, destructive `os`/`shutil`/`subprocess` functions
 disabled). That guard stops accidents, not malicious code, so evaluate untrusted models somewhere disposable. The
 reference solutions of 3 test problems (ids 180, 367, 493) fail their own tests; they are kept, as in the original set.
@@ -65,6 +76,13 @@ runs/<model>/<bench>/r<k>.summary.json
 
 Finished runs are skipped and interrupted ones resume. `--force` redoes the selected benches, `--limit N` writes to
 `runs/<model>_limitN/`. Each invocation ends with a table of every model under `runs/`.
+
+`--rescore` sends no requests: it scores a model's saved responses again with the current rules and rewrites its
+summaries and report, keeping the request settings recorded when it ran.
+
+```bash
+uv run src/evaluate.py --rescore --root <results folder> --name <model folder>
+```
 
 ## Train-set generation
 
